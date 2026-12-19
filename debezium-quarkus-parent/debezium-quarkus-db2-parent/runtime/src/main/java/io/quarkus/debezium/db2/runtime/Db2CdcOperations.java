@@ -70,7 +70,12 @@ class Db2CdcOperations {
         }
     }
 
-    public void fixStateAndReinit(TableFilter tableFilter) {
+    /**
+     * Activates the inactive registrations selected by the filter, then asks asncap to start and reinit.
+     *
+     * @return {@code true} when the start and reinit commands succeeded, {@code false} when the caller has to retry
+     */
+    public boolean fixStateAndReinit(TableFilter tableFilter) {
         try (Statement stmt = connection.createStatement();
                 PreparedStatement activate = connection.prepareStatement(
                         "UPDATE ASNCDC.IBMSNAP_REGISTER SET STATE='A' " +
@@ -89,12 +94,20 @@ class Db2CdcOperations {
             }
             LOG.info("[CDC SETUP] Issuing asncap start+reinit...");
             stmt.execute("VALUES ASNCDC.ASNCDCSERVICES('start', 'asncdc')");
-            stmt.execute("VALUES ASNCDC.ASNCDCSERVICES('reinit', 'asncdc')");
+            try (ResultSet reinit = stmt.executeQuery("VALUES ASNCDC.ASNCDCSERVICES('reinit', 'asncdc')")) {
+                String output = reinit.next() ? reinit.getString(1) : null;
+                if (output == null || !output.contains("ASN0522I")) {
+                    LOG.warnf("[CDC SETUP] asncap did not confirm the reinit, retrying: %s", output == null ? null : output.strip());
+                    return false;
+                }
+            }
             LOG.info("[CDC SETUP] Reinit signal sent.");
+            return true;
         }
         catch (SQLException e) {
             LOG.errorf("[CDC SETUP] fixStateAndReinit failed: %s", e.getMessage());
             rollback();
+            return false;
         }
     }
 

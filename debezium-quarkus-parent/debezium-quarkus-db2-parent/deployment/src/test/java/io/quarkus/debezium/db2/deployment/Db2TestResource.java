@@ -36,7 +36,7 @@ public class Db2TestResource {
 
         container.start();
 
-        String jdbcUrl = "jdbc:db2://127.0.0.1:" + container.getMappedPort(DB2_PORT) + "/" + DATABASE;
+        String jdbcUrl = "jdbc:db2://" + container.getHost() + ":" + container.getMappedPort(DB2_PORT) + "/" + DATABASE;
 
         setupDatabase(jdbcUrl);
 

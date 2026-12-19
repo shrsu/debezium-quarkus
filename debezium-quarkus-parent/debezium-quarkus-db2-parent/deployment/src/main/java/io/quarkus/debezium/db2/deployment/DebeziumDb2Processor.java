@@ -17,6 +17,8 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.LogMessageWaitStrategy;
 import org.testcontainers.images.builder.ImageFromDockerfile;
 
+import com.github.dockerjava.api.command.InspectContainerResponse;
+
 import io.debezium.connector.db2.Db2Connection;
 import io.debezium.connector.db2.Db2Connector;
 import io.debezium.connector.db2.Module;
@@ -212,8 +214,16 @@ class DebeziumDb2Processor implements QuarkusEngineProcessor<AgroalDatasourceCon
             withPrivilegedMode(true);
             withExposedPorts(DB2_PORT);
             fixedExposedPort.ifPresent(port -> addFixedExposedPort(port, DB2_PORT));
-            withEnv(Map.of("LICENSE", "accept", "DBNAME", database, "DB2INSTANCE", USER, "DB2INST1_PASSWORD", password, "ARCHIVE_LOGS", "true", "AUTOCONFIG", "false"));
-            waitingFor(new LogMessageWaitStrategy().withRegEx(".*CDC setup completed successfully.*\\n").withStartupTimeout(startupTimeout));
+            withEnv(Map.of("LICENSE", "accept", "DBNAME", database, "DB2INSTANCE", username, "DB2INST1_PASSWORD", password, "ARCHIVE_LOGS", "true", "AUTOCONFIG",
+                    "false"));
+            waitingFor(new LogMessageWaitStrategy().withRegEx(".*CDC setup (completed successfully|failed).*\\n").withStartupTimeout(startupTimeout));
+        }
+
+        @Override
+        protected void containerIsStarted(InspectContainerResponse containerInfo) {
+            getLogs().lines().filter(line -> line.startsWith("CDC setup failed")).findFirst().ifPresent(line -> {
+                throw new IllegalStateException("The Db2 Dev Service " + line);
+            });
         }
 
         @Override

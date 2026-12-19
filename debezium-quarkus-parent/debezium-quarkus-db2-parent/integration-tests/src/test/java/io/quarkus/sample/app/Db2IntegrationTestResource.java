@@ -29,13 +29,13 @@ public class Db2IntegrationTestResource {
 
     /**
      * Sets up the {@code NATIVE} schema in the native DB2 container (default port 50000).
-     * Safe to call multiple times – executes only once per JVM process.
+     * Safe to call multiple times – executes only once per JVM process after it succeeded.
      */
     public static void setupNativeDatabase() {
-        if (!nativeInitialized.compareAndSet(false, true)) {
+        if (nativeInitialized.get()) {
             return;
         }
-        String jdbcUrl = System.getProperty("DB2_JDBC", "jdbc:db2://localhost:50000/" + DATABASE);
+        String jdbcUrl = jdbcUrl("DB2_JDBC", "jdbc:db2://localhost:50000/" + DATABASE);
         try (Connection conn = DriverManager.getConnection(jdbcUrl, USER, PASSWORD)) {
             conn.setAutoCommit(false);
             try (Statement stmt = conn.createStatement()) {
@@ -60,6 +60,7 @@ public class Db2IntegrationTestResource {
                 stmt.execute("UPDATE ASNCDC.IBMSNAP_REGISTER SET STATE='A' WHERE STATE='I'");
             }
             conn.commit();
+            nativeInitialized.set(true);
         }
         catch (Exception e) {
             throw new RuntimeException("Failed to set up DB2 native engine test database", e);
@@ -68,13 +69,13 @@ public class Db2IntegrationTestResource {
 
     /**
      * Sets up the {@code ALTERNATIVE} schema in the alternative DB2 container (default port 50001).
-     * Safe to call multiple times – executes only once per JVM process.
+     * Safe to call multiple times – executes only once per JVM process after it succeeded.
      */
     public static void setupAlternativeDatabase() {
-        if (!alternativeInitialized.compareAndSet(false, true)) {
+        if (alternativeInitialized.get()) {
             return;
         }
-        String jdbcUrl = System.getProperty("DB2_JDBC_ALTERNATIVE", "jdbc:db2://localhost:50001/" + DATABASE);
+        String jdbcUrl = jdbcUrl("DB2_JDBC_ALTERNATIVE", "jdbc:db2://localhost:50001/" + DATABASE);
         try (Connection conn = DriverManager.getConnection(jdbcUrl, USER, PASSWORD)) {
             conn.setAutoCommit(false);
             try (Statement stmt = conn.createStatement()) {
@@ -92,9 +93,15 @@ public class Db2IntegrationTestResource {
                 stmt.execute("UPDATE ASNCDC.IBMSNAP_REGISTER SET STATE='A' WHERE STATE='I'");
             }
             conn.commit();
+            alternativeInitialized.set(true);
         }
         catch (Exception e) {
             throw new RuntimeException("Failed to set up DB2 alternative engine test database", e);
         }
+    }
+
+    private static String jdbcUrl(String name, String defaultUrl) {
+        String fromEnvironment = System.getenv(name);
+        return System.getProperty(name, fromEnvironment != null ? fromEnvironment : defaultUrl);
     }
 }

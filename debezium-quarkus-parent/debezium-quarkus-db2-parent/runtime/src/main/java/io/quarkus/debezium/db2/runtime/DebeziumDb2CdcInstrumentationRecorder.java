@@ -5,10 +5,13 @@
  */
 package io.quarkus.debezium.db2.runtime;
 
+import static io.debezium.runtime.configuration.QuarkusDatasourceConfiguration.DEFAULT;
+
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.eclipse.microprofile.config.Config;
@@ -20,6 +23,8 @@ import io.debezium.connector.db2.Db2ConnectorConfig;
 import io.debezium.relational.TableId;
 import io.debezium.relational.Tables.TableFilter;
 import io.debezium.runtime.configuration.DebeziumEngineRuntimeConfiguration;
+import io.quarkus.debezium.configuration.DebeziumConfigurationEngineParser;
+import io.quarkus.debezium.configuration.DebeziumConfigurationEngineParser.MultiEngineConfiguration;
 import io.quarkus.runtime.RuntimeValue;
 import io.quarkus.runtime.ShutdownContext;
 import io.quarkus.runtime.annotations.Recorder;
@@ -58,8 +63,13 @@ public class DebeziumDb2CdcInstrumentationRecorder {
      */
     public void setupCdcRegistration(int retrySeconds, ShutdownContext shutdownContext) {
         try {
-            TableFilter tableFilter = new Db2ConnectorConfig(Configuration.from(debeziumEngineConfigurationRuntimeValue.getValue().defaultConfiguration()))
-                    .getTableFilters().dataCollectionFilter();
+            Map<String, String> defaultEngineConfiguration = new DebeziumConfigurationEngineParser().parse(debeziumEngineConfigurationRuntimeValue.getValue())
+                    .stream()
+                    .filter(engine -> DEFAULT.equals(engine.engineId()))
+                    .findFirst()
+                    .map(MultiEngineConfiguration::configuration)
+                    .orElse(Map.of());
+            TableFilter tableFilter = new Db2ConnectorConfig(Configuration.from(defaultEngineConfiguration)).getTableFilters().dataCollectionFilter();
             Thread thread = new Thread(() -> runCdcRegistration(retrySeconds, tableFilter), "debezium-db2-cdc-setup");
             thread.setDaemon(true);
             thread.start();
@@ -88,9 +98,10 @@ public class DebeziumDb2CdcInstrumentationRecorder {
 
         try {
             Db2CdcOperations ops = new Db2CdcOperations(c);
+            boolean reinitPending = false;
             while (System.currentTimeMillis() < deadline) {
-                if (runOneCycle(ops, tableFilter)) {
-                    ops.fixStateAndReinit(tableFilter);
+                if (runOneCycle(ops, tableFilter) || reinitPending) {
+                    reinitPending = !ops.fixStateAndReinit(tableFilter);
                     try {
                         Thread.sleep(3000);
                     }
@@ -106,6 +117,10 @@ public class DebeziumDb2CdcInstrumentationRecorder {
                     Thread.currentThread().interrupt();
                     return;
                 }
+            }
+            if (reinitPending) {
+                LOG.warnf("[CDC SETUP] The asncap start and reinit did not succeed within %ds; run VALUES ASNCDC.ASNCDCSERVICES('reinit', 'asncdc') manually.",
+                        retrySeconds);
             }
             List<String> unregistered = ops.findUnregisteredUserTables().stream()
                     .filter(tableFilter::isIncluded)
