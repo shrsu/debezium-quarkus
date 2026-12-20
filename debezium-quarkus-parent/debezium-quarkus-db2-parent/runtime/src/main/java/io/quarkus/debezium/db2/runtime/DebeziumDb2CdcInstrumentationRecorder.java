@@ -11,7 +11,6 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 import org.eclipse.microprofile.config.Config;
@@ -63,13 +62,15 @@ public class DebeziumDb2CdcInstrumentationRecorder {
      */
     public void setupCdcRegistration(int retrySeconds, ShutdownContext shutdownContext) {
         try {
-            Map<String, String> defaultEngineConfiguration = new DebeziumConfigurationEngineParser().parse(debeziumEngineConfigurationRuntimeValue.getValue())
+            Optional<MultiEngineConfiguration> defaultEngine = new DebeziumConfigurationEngineParser().parse(debeziumEngineConfigurationRuntimeValue.getValue())
                     .stream()
                     .filter(engine -> DEFAULT.equals(engine.engineId()))
-                    .findFirst()
-                    .map(MultiEngineConfiguration::configuration)
-                    .orElse(Map.of());
-            TableFilter tableFilter = new Db2ConnectorConfig(Configuration.from(defaultEngineConfiguration)).getTableFilters().dataCollectionFilter();
+                    .findFirst();
+            if (defaultEngine.isEmpty()) {
+                LOG.info("[CDC SETUP] No capturing engine is configured for the default datasource, CDC auto-registration skipped.");
+                return;
+            }
+            TableFilter tableFilter = new Db2ConnectorConfig(Configuration.from(defaultEngine.get().configuration())).getTableFilters().dataCollectionFilter();
             Thread thread = new Thread(() -> runCdcRegistration(retrySeconds, tableFilter), "debezium-db2-cdc-setup");
             thread.setDaemon(true);
             thread.start();
